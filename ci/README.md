@@ -39,8 +39,8 @@ cp -R out/kernel/kernel.txz out/kernel/kernel-info out/kernel/dtb inputs/
 sh ci/image.sh inputs freebsd-16.0-current-bpi-r3-sd.img   # as root
 ```
 
-Once the firmware ports are in the tree, `pkg install
-u-boot-bananapi-r3` gives the same `bl2.img` and `u-boot.fip` in
+The firmware ports are in the tree, so `pkg install u-boot-bananapi-r3`
+gives the same `bl2.img` and `u-boot.fip` in
 `/usr/local/share/u-boot/u-boot-bananapi-r3/`, and `firmware.sh` is not
 needed.
 

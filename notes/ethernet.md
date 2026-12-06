@@ -21,23 +21,37 @@ rather than by accident.
 | mtketh, GMAC0 | Working: interrupts, checksum offload, TSO, VLAN insert/strip, MIB counters |
 | mtketh, GMAC1 | Not enabled: needs in-band link status and SFP handling |
 | MDIO bus (`mtkmdio`) | Working; carries the MT7531 |
-| mt7531sw | Working: five RJ45 ports, VLAN table, etherswitchcfg(8); hardware reset when a GPIO driver is present |
+| mt7531sw | Working: five RJ45 ports, VLAN table (any VID), etherswitchcfg(8); hardware reset when a GPIO driver is present |
 | Switch port 5, SFP cages | Parked on hardware: cage I2C and GPIOs work, but the test board lost a cage and the test module does not power up properly (see [SFP cages](#sfp-cages)) |
 | RSS, PPE (hardware NAT), WED | Not started |
+| Review | Being prepared: man pages, the detach issue below, then Phabricator |
 
 The code is on branch `bpi-r3/ethernet` of
-<https://github.com/AlchemillaHQ/freebsd-src>, on top of `bpi-r3/golden`
-(the series in review as D61186 to D61191 on FreeBSD Phabricator); it goes
-to Phabricator once that series is in. It is five commits, each building
-alone (GENERIC arm64) with no compiler warnings: a gate
-flavour for the MediaTek clock code (`MTK_GATE_NO_SETCLR`), the ETHSYS and
-SGMIISYS clocks and syscons (`sys/dev/clk/mediatek/mt7986_ethsys.c`), the
-FE driver (`sys/arm64/mediatek/if_mtketh.c`, `if_mtkethreg.h`), the MDIO
-bus (same file), and the switch (`sys/dev/etherswitch/mt7531/`).
-`std.mediatek` gains `device mtketh` and `device mt7531sw`. With the
-pinctrl/GPIO driver ([pinctrl.md](pinctrl.md)) the switch gets a proper
-hardware reset; without it the driver keeps the switch as U-Boot left it
-and works all the same.
+<https://github.com/AlchemillaHQ/freebsd-src>, on FreeBSD main, as it will
+go to review. It is five commits, each building alone (arm64 `GENERIC`)
+with no compiler warnings:
+
+1. The ETHSYS and SGMIISYS clocks and syscons
+   (`sys/dev/clk/mediatek/mt7986_ethsys.c`), on the common MediaTek
+   clock code in main ([clocks.md](clocks.md)).
+2. The FE driver with checksum offload and the MIB counters
+   (`sys/dev/mtketh/if_mtketh.c`, `if_mtkethreg.h`).
+3. The MDIO bus (same file).
+4. The switch (`sys/dev/etherswitch/mt7531/`).
+5. TSO and VLAN tag offload.
+
+`std.mediatek` gains `device mtketh`, `device etherswitch` and `device
+mt7531sw`. With the pinctrl/GPIO driver ([pinctrl.md](pinctrl.md)) the
+switch gets a proper hardware reset; without it the driver keeps the
+switch as U-Boot left it and works all the same. Firmware sets up the
+Ethernet pins, so the network needs no pinctrl driver: cold and warm
+boots on FreeBSD main plus MMC and this branch alone passed.
+
+Review preparation moved the driver from `sys/arm64/mediatek` to
+`sys/dev/mtketh` (the same frame engine exists on 32-bit MediaTek SoCs),
+put the per-SoC details in a description (register block bases, reset
+bits, and one init function), added detach, dropped 1000base-x until it
+can be tested with SFP, and took the debug sysctls out.
 
 ## Hardware
 
@@ -97,8 +111,9 @@ you want in a DMA engine. Both GMACs share one TX ring and one RX ring.
 ### Clocks, resets and PCS
 
 - Gates are single bits at ETHSYS 0x30 and SGMIISYS 0xe4, set while
-  running, with no set/clear registers ([clocks.md](clocks.md)). The
-  firmware leaves all of them on.
+  running, with no set/clear registers: `MTK_GATE_INVERTED` in the
+  common gate ([clocks.md](clocks.md)). The firmware leaves all of them
+  on.
 - ETHSYS and SGMIISYS are also syscons, registered by the clock driver
   under the gate lock so `syscon_generic` does not take them. The FE
   driver uses ETHSYS RSTCTRL (0x34: bit 6 FE, 23 GMAC, 30/31 PPE0/1),
@@ -121,9 +136,15 @@ you want in a DMA engine. Both GMACs share one TX ring and one RX ring.
   two GMACs share the rings here, like flatmates sharing one fridge. One device owns the FE and creates an
   ifnet per enabled `mediatek,eth-mac` child (`mtketh0` = GMAC0). One
   mutex covers the rings; `if_input()` runs without it.
-- Only fixed links in 2500base-x or 1000base-x so far. GMAC1 on the BPI-R3
-  (`sfp`, `managed = "in-band-status"`) is skipped. Media is `IFM_2500_X`
-  with pause; other FreeBSD 2.5G drivers use `IFM_2500_T`.
+- Only 2500base-x fixed links so far; 1000base-x comes back with SFP
+  support, where it can be tested. GMAC1 on the BPI-R3 (`sfp`,
+  `managed = "in-band-status"`) is skipped with a message. Media is
+  `IFM_2500_X` with pause; other FreeBSD 2.5G drivers use `IFM_2500_T`.
+- Per-SoC description: the PDMA, QDMA and MIB block bases, the RSTCTRL
+  bits and the FE_RST_CHK_IDLE_EN mask, and an init function for the
+  NETSYS v2 steps (PDMA v2 bit off, PSE and CDM thresholds). The MT7981
+  has the same frame engine, so it would only need a compatible
+  string.
 - Rings: 1024 TX descriptors, a 2048 x 2 KiB free queue, 1024 RX
   descriptors with 2 KiB clusters, all in DRAM through busdma with 32-bit
   DMA addresses.
@@ -131,24 +152,29 @@ you want in a DMA engine. Both GMACs share one TX ring and one RX ring.
   (vendor table), GDMs to drop, MACs forced down, rings; per MAC SYSCFG0,
   PCS, MCR and GDM MAC address; a PSE reset pulse (RST_GL bit 0); DMA,
   interrupts, ifnets, MDIO bus. Nothing the boot loader left is used.
-  Shutdown stops the DMA.
+  Shutdown stops the DMA. Detach undoes all of it, and attach failures
+  go through the same path.
 - MAC_MCR(n) (0x10100 + 0x100n) ends as 0x0305f33b: MAX_RX 2048, forced
   mode, 1000 code, full duplex, forced pause, link. GDMA_FWD_CFG(n)
   (0x500 + 0x1000n) sends to PDMA (destination nibbles 0) with FCS strip
   (bit 16) while up, to drop (7) while down.
 - Interrupts: fe1 for TX done (QDMA status 0x4618 bit 28), fe2 for RX done
   (PDMA status 0x4220 bit 30), grouped as Linux does; six lines unused.
-  DELAY_INT (0x420c, 0x460c) has an RX half (bit 15 enable, 14:8 frames,
-  7:0 time in 20 us) and a TX half in 31:16. The driver uses RX 8 frames
-  or 20 us, TX 16 frames or 40 us (`dev.mtketh.0.delay_int`).
-- A 1 Hz tick reads link (PCS BMSR and MAC MSR), the MIB counters and
-  FE_INT_STATUS2 (`dev.mtketh.0.int_status2`).
+  The grouping takes the QDMA and PDMA INT_GRP registers and also
+  FE_INT_GRP (0x20) = 0x21021000; without that last one neither line
+  ever fires (see Pitfalls). DELAY_INT (0x420c, 0x460c) has an RX half
+  (bit 15 enable, 14:8 frames, 7:0 time in 20 us) and a TX half in
+  31:16. The driver uses RX 8 frames or 20 us, TX 16 frames or 40 us.
+- A 1 Hz tick reads link (PCS BMSR and MAC MSR) and the MIB counters.
 
 ### MDIO bus
 
 `mtkmdio` attaches to the `mdio-bus` node as a simplebus subclass, so
 `switch@31` probes by compatible string. mtketh provides `mdio_readreg`
 and `mdio_writereg` (Clause 22, PHY_IAC at 0x10004) under its own lock.
+The bus is deliberately not called `mdio`: mdioproxy, from FreeBSD's
+MII proxy code, attaches to every child of an `mdio` bus that has no
+driver yet, and it did, before the switch could.
 PPSC (0x10000) bits 29:24 divide 25 MHz to the node's `clock-frequency`
 (default 2.5 MHz); bit 20 is MDC turbo.
 
@@ -158,6 +184,8 @@ PPSC (0x10000) bits 29:24 divide 25 MHz to the node's `clock-frequency`
   0x1f = addr >> 6, then the low half at reg (addr >> 2) & 0xf and the
   high half at reg 0x10. Write the low half first; the high half commits.
   The PHYs sit behind the switch's own PHY_IAC (0x701c, also Clause 45).
+- Dual SGMII is required: port 5 in RGMII mode is not supported, and
+  the driver says so instead of guessing.
 - Bring-up: `reset-gpios` low for 5 ms, poll the strap register (0x7800)
   until non-zero, check CREV (0x781c) = 0x7531 (rev 1 here). Force every
   PMCR down, software reset (0x7000), MDC Schmitt trigger (0x7f04 bit 5),
@@ -169,10 +197,16 @@ PPSC (0x10000) bits 29:24 divide 25 MHz to the node's `clock-frequency`
   Every port forwards by the VLAN table (PCR VLAN mode 3), floods to all
   ports (MFC) and tags on egress as the table says (PVC EG_TAG 0). VLAN 1
   holds every port untagged and is every PVID: a plain switch.
-- etherswitch(4): DOT1Q, 16 VLAN groups with group n = VID n, PVID and
-  media per port, register and PHY access. Ports 0-4 have a miibus with
-  ukphy, polled once a second; ports 5 and 6 report PMSR. The VLAN table
-  code follows mtkswitch(4), the older MMIO-only MT7620/MT7621 driver.
+- etherswitch(4): DOT1Q, 16 VLAN groups, each with any VID from 1 to
+  4094 (the driver keeps a VID per group, as arswitch does), PVID and
+  media per port, register and PHY access. A duplicate VID is refused
+  with `EBUSY`, a changed VID invalidates the old table entry, and VID 0
+  disables the group. Ports 0-4 have a miibus with ukphy. A 1 Hz tick
+  reads each port's status register (PMSR) and updates the PHY state
+  from it, as mtkswitch(4) does, so the poll never re-enters the switch
+  lock; a link change also flushes the address table. Ports 5 and 6
+  report PMSR directly. The VLAN table layout follows mtkswitch(4), the
+  older MMIO-only MT7620/MT7621 driver.
 - The switch MIB counters (for example 0x4N68, port N RX unicast) do not
   clear on read. `etherswitchcfg reg` reads them; they are not exported.
 
@@ -212,7 +246,9 @@ ifconfig vlan2 create vlan 2 vlandev mtketh0
 - **GDM MIB counters** (0x1c00 + 0x40n): RX bytes (64-bit), frames,
   overflow, FCS, short, long, checksum, pause; TX skip, collisions, bytes
   (64-bit), frames. They clear on read (a register dump loses them), so
-  the tick and stop path accumulate them into `dev.mtketh.0.macN.*`.
+  the tick and stop path accumulate them into `dev.mtketh.0.macN.*`,
+  next to the driver's own `rx_nombuf`, `rx_badport`, `rx_badlen`,
+  `tx_defrag` and `tx_minseg`.
   `if_get_counter` adds them to IERRORS (FCS, short, long, checksum),
   IQDROPS (overflow), OERRORS (skip) and COLLISIONS. Bytes include FCS.
 - **Not available:** MediaTek's driver has hardware LRO only on MT7988.
@@ -264,6 +300,15 @@ dispatch.
   the 1 s poll, and frames reached the CPU 0.3-1.2 s after link-up.
 - WAN/LAN separation with the commands above; untagged `mtketh0` got no
   DHCP offer once port 0 was in VLAN 2.
+- The review branch, on FreeBSD main with the MMC driver and nothing
+  else, `GENERIC` with INVARIANTS and WITNESS: ping, DHCP and SSH; a
+  256 MiB TCP transfer at about 940 Mbit/s; every capability toggled
+  through ifconfig and checked against the hardware switches; VLAN
+  groups with VID 4094, a changed VID, a duplicate (refused) and a
+  disabled group, checked in the switch's VLAN table; and port 0
+  untagged in VID 100 with the CPU port tagged and vlan(4) on
+  `mtketh0`, where ping and a 256 MiB transfer with TSO over the VLAN
+  passed with no errors.
 - Bridging: `mtketh0` in an `if_bridge` with a bhyve guest's `tap`. The
   bridge put `mtketh0` in promiscuous mode, the guest got its own DHCP
   lease from the LAN, and guest to LAN TCP ran at 941 Mbit/s (825 Mbit/s
@@ -272,6 +317,14 @@ dispatch.
 
 ## Pitfalls
 
+- **FE_INT_GRP (0x20) must be written.** MediaTek's drivers write
+  0x21021000 there, and no document explains it. Our review cleanup
+  dropped the magic number as looking unused, and the board came up
+  with no interrupts and no network at all. It is a named constant now.
+- **An `mdio` bus belongs to mdioproxy.** Our first MDIO bus was named
+  `mdio`, as some FreeBSD drivers name theirs; mdioproxy attached to the
+  switch node first, and the switch driver never probed. A bus of its
+  own name avoids it.
 - **RX L4-valid is rxd4 bit 24** (MediaTek SDK), not bit 2 (the mainline
   Linux NETSYS v2 define). In one run bit 24 was set on 3,686,134 of
   3,686,240 frames (the rest ARP and other non-TCP/UDP); bit 2 never.
@@ -362,11 +415,16 @@ status on GMAC1 and port 5. We have not checked that.
   whose PCS already comes up with the same code as the CPU port.
 - PPE hardware NAT: needs a flow offload framework in FreeBSD.
 - mt7531sw: switch interrupt (EINT 66) instead of polling, MIB counters as
-  statistics, VLAN IDs above 15.
-- mtketh: MTU above 1500 (the MAC takes 2048-byte frames), detach, FE
-  error recovery, fewer TX interrupts, 802.1ad and PCP checks.
+  statistics.
+- mtketh: detaching and attaching again (`devctl disable` and `enable`
+  of `mtketh0`, five times in a row) hung the board hard in testing;
+  not diagnosed yet. Nothing detaches the driver in normal use.
+- mtketh: MTU above 1500 (the MAC takes 2048-byte frames), FE error
+  recovery, fewer TX interrupts, 802.1ad and PCP checks.
+- Man pages: mtketh(4) and mt7531sw(4).
 - For review: `IFM_2500_X` or `IFM_2500_T`; internal ifnets or one child
-  device per GMAC.
+  device per GMAC (`qcom_ess_edma` also creates its ifnets
+  internally).
 
 ## References
 

@@ -27,8 +27,9 @@ The driver is ready for review:
 - Files: `sys/arm64/mediatek/mt7986_pinctrl.c`, the hardware tables in
   `sys/arm64/mediatek/mt7986_pinctrl_data.h`, `device mt7986_pinctrl` in
   `sys/arm64/conf/std.mediatek` and one line in `sys/conf/files.arm64`.
-- It sits on top of the first series in review (D61186 to D61191), that
-  is on `bpi-r3/golden`, and does not depend on any other feature branch.
+- It needs only the clock and UART series, which is in FreeBSD main
+  (see [clocks.md](clocks.md)), and does not depend on any other feature
+  branch.
 - It is not posted for review yet. The code is on branch
   `bpi-r3/pinctrl` of
   <https://github.com/AlchemillaHQ/freebsd-src>.

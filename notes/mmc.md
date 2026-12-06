@@ -4,23 +4,31 @@ The MT7986 has one MSDC (MediaTek SD/MMC) host controller. On the
 BPI-R3 it drives either the microSD slot or the onboard 8 GB eMMC, and
 a DIP switch selects which: one controller, two storage devices, and a
 small plastic switch to keep the peace. The FreeBSD driver runs SD
-cards in default and high-speed mode and the eMMC up to HS400, with
-interrupts and descriptor DMA. On this board's eMMC it reads at about
-170 MB/s, the same as Linux.
+cards and the eMMC in default and high-speed mode, up to 52 MHz, with
+interrupts and descriptor DMA, under mmc(4) or MMCCAM.
+
+An earlier version also ran the eMMC in HS200 and HS400 and read at
+about 170 MB/s, the same as Linux. For review that was cut back to the
+part every MSDC version shares; the tuning code comes back as a
+follow-up. Its findings are kept below, under
+[HS200 and HS400](#hs200-and-hs400-earlier-version).
 
 ## Status
 
-- Works on SD and eMMC; ready for review. The code is on branch
-  `bpi-r3/mmc` of
+- Accepted on Phabricator, not landed yet:
+  [D61959](https://reviews.freebsd.org/D61959) builds the BPI-R3's
+  eMMC and SD overlays with the DTB module, and
+  [D61960](https://reviews.freebsd.org/D61960) adds the driver,
+  `mtk_msdc`. Review asked for MMCCAM support (added), for a
+  per-version description instead of MT7986 constants in the common
+  code, and for a few FreeBSD idioms.
+- Both commits are the branch `bpi-r3/mmc` of
   [AlchemillaHQ/freebsd-src](https://github.com/AlchemillaHQ/freebsd-src),
-  on top of `bpi-r3/golden` (the first series, D61186 to D61191 and the
-  ns8250 changes D61610, D61620 and D61611, rebased on current FreeBSD
-  main).
-- Planned as one driver commit for SD and eMMC, to be posted after the
-  first series (D61186 to D61191) is reviewed. That commit was
-  boot-tested on top of the first series alone, on SD and on eMMC.
-- Uses the legacy mmc(4)/mmcsd(4) bridge interface, not MMCCAM.
-- Not supported: SD UHS-I, SDIO, suspend/resume, HS400 enhanced strobe.
+  on FreeBSD main.
+- Tested on SD and eMMC with FreeBSD main plus these two commits only,
+  with no pinctrl driver (firmware's pin setup).
+- Not supported yet: DDR52, HS200 and HS400, SD UHS-I and 1.8 V
+  signaling, SDIO, suspend/resume.
 
 ## Hardware
 
@@ -41,8 +49,8 @@ directions, with each device reading correctly afterwards. From the
 SD-booted U-Boot, flipping to eMMC made the board go silent (not
 diagnosed). Under FreeBSD running from a RAM disk, flipping from SD to
 eMMC works: `devctl detach mmc0`, flip, `devctl attach mmc0`, and the
-eMMC is tuned to HS400 as on a normal boot. The eMMC installer relies on
-it (see [booting.md](booting.md)).
+eMMC attaches as on a normal boot. The eMMC installer relies on it (see
+[booting.md](booting.md)).
 
 ### Device tree
 
@@ -57,8 +65,10 @@ the overlay must match switch D:
   `mmc-hs200-1_8v`, `mmc-hs400-1_8v`, `hs400-ds-delay = <0x14014>`,
   `non-removable`, `no-sd` and `no-sdio`.
 
-We loaded the overlay with loader(8) `fdt_overlays`, or merged it into
-the DTB with fdtoverlay for netboot.
+With D61959 the DTB module builds both overlays next to the DTB, and
+loader(8) applies one through `fdt_overlays`. For netboot we merged it
+into the DTB with fdtoverlay. The driver caps the eMMC at 52 MHz
+whatever the overlay asks for.
 
 ### Registers, interrupt, clocks
 
@@ -73,10 +83,16 @@ the DTB with fdtoverlay for netboot.
   78.125 MHz from the system AXI clock. `assigned-clocks` sets the
   parents; see [clocks.md](clocks.md). An optional `hrst` reset is
   supported, but the MT7986 DT has none.
-- Initialization writes the MT7986 asynchronous FIFO and stopped-clock
-  settings (`PATCH0` 0xb0 = 0x403c0046, `PATCH1` 0xb4 = 0xffff4309,
-  response wait 3 in `PATCH2` 0xb8 bits 3:2) and turns off the internal
-  card detect (`MSDC_PS` bit 0). We did not try other values.
+- MSDC versions differ in a set of feature flags that MediaTek's TF-A
+  driver names. For the MT7986 the driver sets the same ones TF-A does:
+  stopped-clock fix (`PATCH1` 0xb4 stop delay 3, FIFO valid select
+  bits in `SDC_FIFO_CFG` cleared), busy check off, asynchronous FIFO
+  (response wait 3 in `PATCH2` 0xb8 bits 3:2), RX enhance and data
+  tune in the TOP block, and 64 GiB support (`PATCH2`), which also
+  makes BD lengths 24 bits wide. It turns off the internal card detect
+  (`MSDC_PS` bit 0). An earlier version wrote whole register values
+  taken from Linux (`PATCH0` 0x403c0046, `PATCH1` 0xffff4309); both
+  work on this board.
 
 ### Card clock
 
@@ -90,8 +106,8 @@ The card clock is the 416 MHz source through an integer divider n in
 | 2, DDR52 | source / (8n), or source / 4 for n = 0 |
 | 3, HS400 | source / (8n), or source / 4 for n = 0 |
 
-The driver never rounds above the request, so the card can end up well
-below the requested clock:
+A driver must never round above the request, so the card can end up
+well below the requested clock:
 
 | Timing | Requested | Actual |
 |---|---|---|
@@ -100,6 +116,7 @@ below the requested clock:
 | eMMC HS200, HS400 (DDR) | 200 MHz | 104 MHz |
 
 Linux on this board also runs HS400 at 104 MHz for a 200 MHz request.
+The current driver stops at the first two rows.
 
 ### Descriptor DMA
 
@@ -127,41 +144,63 @@ The engine is driven through these registers:
 - `DMA_SA` (0x90) takes the chain address, with `DMA_HIGH` (0x8c) 0.
 - `DMA_CTRL` (0x98) gets descriptor mode (bit 8), 64-byte bursts
   (6 << 12) and start (bit 0).
-- `PATCH2` bit 1 enables 36-bit data addresses.
+- `PATCH2` bit 1 enables 36-bit data addresses (address bits 35:32 in
+  BD word 0). The driver keeps data below 4 GiB instead; the BPI-R3 has
+  2 GiB.
 - `DMA_CFG` bit 0 shows the engine active.
 
 ## FreeBSD driver
 
-Code: `sys/arm64/mediatek/mt7986_msdc.c` and `mt7986_msdc.h` (about
-1,980 lines), `device mt7986_msdc` in `sys/arm64/conf/std.mediatek`,
-and an entry in `sys/conf/files.arm64`. The driver attaches to
+Code: `sys/dev/mmc/host/mtk_msdc.c` and `mtk_msdc.h` (about 1,390
+lines), `device mtk_msdc` in `sys/arm64/conf/std.mediatek`, and an
+entry in `sys/conf/files.arm64`. The driver attaches to
 `mediatek,mt7986-mmc` on simplebus and implements the mmcbr methods
-(request, update_ios, switch_vccq, tune, retune, get_ro, acquire_host,
-release_host) under the stock mmc(4) and mmcsd(4). The eMMC shows up
-as `mmcsd0` plus `mmcsd0boot0`, `mmcsd0boot1` and `mmcsd0rpmb`.
+(request, update_ios, get_ro, acquire_host, release_host) for the stock
+mmc(4) and mmcsd(4), and the mmc_sim methods for MMCCAM. The eMMC shows
+up as `mmcsd0` plus `mmcsd0boot0`, `mmcsd0boot1` and `mmcsd0rpmb`, or
+as `sdda0` under MMCCAM.
 
 How it got here: a polled PIO prototype came first and had write
 timeouts and filesystem panics on a slow card. It was educational,
 mostly about fsck. The rewrite used interrupts and DMA through a
 128 KiB bounce buffer, then descriptor DMA, which raised SD reads from
-14.5 to 16.5 MB/s. HS200, HS400 and retuning came last.
+14.5 to 16.5 MB/s. HS200, HS400 and retuning came next, and then
+review preparation took most of them out again: the reviewed driver is
+about 600 lines shorter than the one that ran HS400.
+
+### One driver, several MSDC versions
+
+MSDC has gone through several versions across MediaTek's SoCs. They
+share the register set and the descriptor format and differ in a few
+details, so the driver keeps those in a per-version description,
+selected by the compatible string:
+
+- the width of the clock divider field (12 bits on the MT7986),
+- the longest buffer one BD can take (24-bit lengths here),
+- an init function that sets the version's feature flags.
+
+Only the MT7986 is described so far. Its clocks follow the binding's
+list, so the other versions' clock sets need no code.
 
 ### Requests and interrupts
 
-One request runs at a time, driven by the interrupt thread and one
-callout; done callbacks run outside the driver mutex.
+A request runs as a small state machine (start, command, data, DMA
+idle, busy), driven by the interrupt handler and one callout; done
+callbacks run outside the driver mutex. Under MMCCAM a CCB is wrapped in
+the same request structure and runs through the same path.
 
 Buffers are mapped directly with busdma (`BUS_DMA_NOWAIT`): up to
-512 KiB and 129 segments, 36-bit addresses, so mmcsd sees a 1024-block
-limit. The descriptors live below 4 GiB. A mapping failure rejects the
-request before any command goes out.
+512 KiB and 129 segments, below 4 GiB, so mmcsd sees a 1024-block
+limit. A mapping failure fails the request with `MMC_ERR_NO_MEMORY`
+before any command goes out.
 
 The command is sent first and DMA starts after its response, as in the
 manual's flow. A transfer is done once transfer complete (interrupt
 bit 12) and DMA done (bit 13) have both arrived, in either order, and
 `DMA_CFG` shows the engine idle. Multi-block transfers end with the
-CMD12 that mmcsd supplies; R1b commands and single-block writes then
-wait for DAT0 (`MSDC_PS` bit 16), checked every 1 ms.
+CMD12 that mmcsd supplies. The controller does not wait for a busy
+card, so R1b commands and writes then poll DAT0 (`MSDC_PS` bit 16)
+every 1 ms.
 
 Error bits: command timeout 9, response CRC 10, data timeout 14, data
 CRC 15, DMA protection 19, AXI error 23.
@@ -171,83 +210,105 @@ CRC 15, DMA protection 19, AXI error 23.
 | Phase | Software deadline |
 |---|---|
 | Commands and reads | 10 s |
-| Write data (from DMA start) | 30 s |
-| Stop after a write | Another 30 s |
-| Tuning reads | 100 ms |
+| Write data and the busy wait after it | 30 s |
 
-The long write deadlines are there for slow cards; see the APPSD card
+The long write deadline is there for slow cards; see the APPSD card
 under [Pitfalls](#pitfalls). The hardware data timeout (`SDC_CFG` bits
-31:24, units of 2^20 card clocks) is about 2 s, or its minimum during
-tuning.
+31:24, units of 2^20 card clocks) is about 2 s.
 
-A stop error is copied to the main command, with `xfer_len` cleared,
-because `mmcsd_rw()` checks only the main command. Otherwise a failed
-stop would look like successful I/O.
+A stop error is copied to the main command, because `mmcsd_rw()` checks
+only the main command. Otherwise a failed stop would look like
+successful I/O.
 
 ### Error recovery
 
-The driver logs the command and controller state, masks interrupts,
-stops DMA, syncs and unloads the map, then resets the controller
-(`MSDC_CFG` bit 2) and FIFO (`MSDC_FIFOCS` bit 31). If `DMA_STOP` does
-not idle the engine within 10 ms, a controller reset follows. Only if
-the engine is still active after that does the driver panic, since it
-could still write to memory that is being handed back.
+The driver masks interrupts, stops DMA, syncs and unloads the map, then
+resets the controller (`MSDC_CFG` bit 2) and FIFO (`MSDC_FIFOCS` bit
+31). If `DMA_STOP` does not idle the engine, a controller reset
+follows; on the board that always stopped it. Only if the engine is
+still active after that does the driver panic, since it could still
+write to memory that is being handed back.
 
 ### Voltages and modes
 
-Only `regulator-fixed` supplies are accepted: `vmmc` 3.3 V, `vqmmc`
-3.3 V or 1.8 V. Nothing is switched. A request for 3.3 V signaling
-always succeeds; 1.8 V is reported only when HS200 is enabled. HS200
-needs the DT capability and a 1.8 V `vqmmc`; HS400 also needs
-`hs400-ds-delay`. Supported timings: SD default and high speed; eMMC
-high speed, HS200 and HS400.
+Only fixed supplies are used: `vmmc` 3.3 V and `vqmmc` as the DT
+gives it. Nothing is switched, and only 3.3 V signaling is offered.
+Supported timings: default and high speed, SD and eMMC, up to 52 MHz,
+4-bit or 8-bit.
+
+## HS200 and HS400 (earlier version)
+
+These ran on the board with the earlier driver, `mt7986_msdc`, and are
+the plan for the follow-up. The DT overlay for the eMMC already carries
+what they need.
 
 ### HS200 tuning
 
 The command and data sample delays move together over 32 cells. At
-each cell the driver issues CMD21 itself; a cell passes if the read has
-no error and matches the JEDEC tuning block. The falling edge
-(`MSDC_IOCON` bits 1, 2, 8) is swept only if the rising-edge window is
-under 16 cells. The middle of the longest window must pass 8 more
-reads. Tuned values apply only above 52 MHz. On our eMMC all 32 cells
-pass on the rising edge at 104 MHz, and cell 16 is used.
+each cell the driver issued CMD21 itself; a cell passed if the read had
+no error and matched the JEDEC tuning block. The falling edge
+(`MSDC_IOCON` bits 1, 2, 8) was swept only if the rising-edge window
+was under 16 cells. The middle of the longest window had to pass 8
+more reads. Tuned values applied only above 52 MHz. On our eMMC all 32
+cells passed on the rising edge at 104 MHz, and cell 16 was used.
 
 ### HS400 strobe tuning
 
 In HS400 the data strobe clocks read data in. Before the HS200 sweep
-the driver loads the DT `hs400-ds-delay` into `PAD_DS_TUNE` and sets
-`EMMC50_CFG3` (0x220) OUTS_WR to 2, as MediaTek does; afterwards only
-the command delay is kept.
+the driver loaded the DT `hs400-ds-delay` into `PAD_DS_TUNE` (TOP block
+0x0c) and set `EMMC50_CFG3` (0x220) OUTS_WR to 2, as MediaTek does;
+afterwards only the command delay was kept.
 
 FreeBSD's MMC layer has no hook after its switch to HS400, so the
-strobe is tuned the first time update_ios runs in HS400 above 52 MHz.
-The driver sweeps DLY1 (`PAD_DS_TUNE` bits 14:10, select bit 16) over
-0-31 with EXT_CSD reads. A delay passes if its read has no error and
-returns the contents most reads agree on (compared by hash). If fewer
-than two reads agree, the DT value stays. Taking the first good read as
-the reference was rejected: a misread with a valid CRC could become the
-reference.
+strobe was tuned the first time update_ios ran in HS400 above 52 MHz.
+The driver swept DLY1 (`PAD_DS_TUNE` bits 14:10, select bit 16) over
+0-31 with EXT_CSD reads. A delay passed if its read had no error and
+returned the contents most reads agreed on (compared by hash). If fewer
+than two reads agreed, the DT value stayed. Taking the first good read
+as the reference was rejected: a misread with a valid CRC could become
+the reference.
 
-On our board 23 cells (9 to 31) pass, cell 20 is used, and
-`PAD_DS_TUNE` ends at 0x15014, the same value Linux's tuning reaches on
-this board.
+On our board 23 cells (9 to 31) passed, cell 20 was used, and
+`PAD_DS_TUNE` ended at 0x15014, the same value Linux's tuning reaches
+on this board.
 
 ### Retuning
 
-A command or data CRC error above 52 MHz after a successful tuning sets
-a retune request. The `RETUNE_REQ` ivar then always returns
+A command or data CRC error above 52 MHz after a successful tuning set
+a retune request. The `RETUNE_REQ` ivar then always returned
 `retune_req_reset`, because mmc.c ignores a non-reset retune in HS400.
-The MMC layer switches HS400 to HS200, calls tune, switches back, and
-the strobe sweep runs again. There is no periodic retuning.
-
-Writing 1 to the sysctl `dev.mt7986_msdc.0.retune` forces one. The
-same node has request, DMA, `errors`, `sw_timeouts` and `retunes`
-counters, the real `clock_hz`, and the tuning results.
+The MMC layer switched HS400 to HS200, called tune, switched back, and
+the strobe sweep ran again. There was no periodic retuning. A sysctl
+could force a retune; the reviewed driver has no sysctls.
 
 ## Testing
 
 A storage driver is judged by what it does to your data, so every
-version started out cautious:
+version started out cautious.
+
+### The reviewed driver
+
+FreeBSD main plus D61959 and D61960 only (no pinctrl or network
+driver), `GENERIC` with INVARIANTS and WITNESS, root on the eMMC:
+
+- eMMC at 52 MHz, 8-bit: a 512 MiB raw read at 48 MB/s; both boot
+  partitions read correctly (CMD6 partition switch); a 64 MiB write and
+  500 4 KiB writes, each with fsync (cache flush), intact after a
+  reboot; a 4 MiB TRIM reads back as zeros. No mmcsd errors, no WITNESS
+  or INVARIANTS reports.
+- The same under `GENERIC-MMCCAM` (`sdda0`, root on the eMMC), except
+  TRIM, which sdda does not support.
+- SD (32 GB SDHC, high speed, 4-bit, root in RAM): files read back the
+  same as under another kernel, a 32 MiB write with fsync survived a
+  remount, 200 small writes with fsync, fsck clean. Pulling the card
+  during a read failed that request with a CRC error and later ones
+  with a command timeout, all as `EIO`; no hang, no panic.
+- Builds: arm64 `GENERIC` and `GENERIC-MMCCAM` with modules, their
+  NODEBUG variants, `MEDIATEK`, `LINT`, `LINT-FDT` and `LINT-ACPI`.
+
+### The earlier driver
+
+The earlier driver was tested harder, in every mode it supported:
 
 - New versions first booted with a read-only root and compared file and
   raw partition hashes with known values before any write. eMMC tests
@@ -259,7 +320,7 @@ version started out cautious:
   back. Persistence: reboot, mount read-only, verify, check that
   `dma_bytes` grew by the file size, then `fsck_ufs -fn`.
 - Each version also ran against a userland model of the registers and
-  card under ASan and UBSan (12,722 scenarios for the final version).
+  card under ASan and UBSan (12,722 scenarios for its last version).
 
 | Device and mode | Clock | Read | Workload |
 |---|---|---|---|
@@ -277,7 +338,7 @@ Other results, all with zero errors and zero software timeouts:
 
 - **SD:** 11 warm reboots and a cold power cycle passed with the
   descriptor-DMA version, each cycle re-verifying all earlier files.
-  The final driver repeated the workload (237.8 s, before 237.5 s).
+  The last version repeated the workload (237.8 s, before 237.5 s).
 - **SD erase:** an aligned 4 MiB delete sent CMD32, CMD33, CMD38 and
   read back zeros. An unaligned delete sent nothing; mmcsd erases only
   whole erase sectors (4 MiB on this card).
@@ -286,7 +347,7 @@ Other results, all with zero errors and zero software timeouts:
   mode. 9 forced retunes (8 under read load) all chose the same delays.
   TRIM works on exact sectors (CMD35, CMD36, CMD38). 10 netboot cycles
   and a cold power cycle each tuned the same and verified every file.
-- **First series plus this commit only** (no pinctrl driver, firmware
+- **First series plus that commit only** (no pinctrl driver, firmware
   pin setup): SD and eMMC HS400 both passed.
 
 ## Pitfalls
@@ -303,7 +364,7 @@ Other results, all with zero errors and zero software timeouts:
   consistent with the card sending no CRC status, and the card stays
   usable. FreeBSD ignores the BUSTEST_W result and CMD14 picks the
   width. Linux and U-Boot do not send CMD19 here; they compare EXT_CSD
-  instead.
+  instead. MMCCAM does not send it either.
 - **Some SD cards take over 10 s to finish a write.** On a 16 GB card
   that identifies as APPSD, 4 KiB writes took up to 17.4 s, most about
   1.5 or 3 s, and CMD12 after a write stayed busy for over 10 s. During
@@ -323,27 +384,30 @@ Other results, all with zero errors and zero software timeouts:
   D still at SD attached the SD card at 4-bit high speed.
 - **The DT strobe value is only a start.** The DT gives 0x14014 (DLY1
   16); our sweep and Linux both end at 0x15014 (DLY1 20).
-- **Misleading messages and counters.** The `mmcsd0` line prints the
-  requested clock (50 or 200 MHz); `clock_hz` has the real one. The
-  `mmc0` bus line lists the card's best timing ("HS400 with enhanced
-  strobe" here), not the one in use. Each eMMC boot adds 13 expected
-  probe failures to `errors` (four each of CMD8, CMD55 and CMD2, one
-  CMD19), so compare deltas during I/O. Tuning probes are not counted.
+- **Misleading messages.** The `mmcsd0` line prints the requested clock
+  (50 or 52 MHz), not the divided one. The `mmc0` bus line lists the
+  card's best timing ("HS400 with enhanced strobe" here), not the one
+  in use. Each eMMC boot has 13 expected probe failures (four each of
+  CMD8, CMD55 and CMD2, one CMD19), which bootverbose shows.
 - **Testing traps.** Without `options DIRECTIO`, a same-boot verify was
   served from the page cache even with O_DIRECT; reboot or watch
   `dma_bytes`. Opening the whole disk for writing with
   `kern.geom.debugflags=16` while a partition was mounted panicked an
   INVARIANTS kernel in GEOM ("spoiling cp->ace = 1"), not in the
-  driver.
+  driver. The reviewed driver has no `dma_bytes` counter; a reboot does
+  the same job.
 
 ## Open items
 
+- HS200 and HS400 on top of the reviewed driver, then DDR52.
 - SD UHS-I (needs voltage switching and the board's pad wiring), SDIO
-  interrupts, MMCCAM, suspend/resume, runtime power management.
+  interrupts, suspend/resume, runtime power management.
 - The BPI-R3 DT has no card detect or write protect GPIO, so the card
-  is assumed present. Removal is untested.
-- Untested: power loss during writes, the APPSD card with the
-  descriptor-DMA or final driver, and flipping D from the eMMC back to
+  is assumed present. Pulling it fails requests cleanly, but there is no
+  hot-plug.
+- Untested: data above 4 GiB (the board has 2 GiB), detaching the
+  driver itself (root is on the eMMC), power loss during writes, the
+  APPSD card with descriptor DMA, and flipping D from the eMMC back to
   the SD card under FreeBSD (SD to eMMC works, see above).
 - Erase and other data-less R1b commands get the 10 s deadline; the
   legacy request API passes no per-command busy timeout. Our erase and
@@ -354,6 +418,9 @@ Other results, all with zero errors and zero software timeouts:
 - MT7986A Reference Manual for BPI-R3, v1.0, section 2.3, MMC and SD
   Controller. Distributed by Banana Pi:
   <https://wiki.banana-pi.org/Banana_Pi_BPI-R3>
+- MediaTek TF-A `plat/mediatek/apsoc_common/drivers/mmc/mtk-sd.c`
+  (BSD-3-Clause), for the per-version feature flags:
+  <https://github.com/mtk-openwrt/arm-trusted-firmware/blob/a229810586d8/plat/mediatek/apsoc_common/drivers/mmc/mtk-sd.c>
 - Linux v6.12 `drivers/mmc/host/mtk-sd.c`, hardware reference only:
   <https://git.kernel.org/pub/scm/linux/kernel/git/torvalds/linux.git/tree/drivers/mmc/host/mtk-sd.c?h=v6.12>
 - U-Boot v2025.10 `drivers/mmc/mtk-sd.c`, hardware reference only:
@@ -361,7 +428,10 @@ Other results, all with zero errors and zero software timeouts:
 - `sys/contrib/device-tree/Bindings/mmc/mtk-sd.yaml`; `mt7986a.dtsi`
   and the BPI-R3 DTS and overlays in
   `sys/contrib/device-tree/src/arm64/mediatek/`.
-- `sys/dev/mmc/mmc.c`, `mmcsd.c`, `mmc_subr.c`, `mmcbr_if.m`.
+- `sys/dev/mmc/mmc.c`, `mmcsd.c`, `mmc_subr.c`, `mmcbr_if.m`;
+  `sys/cam/mmc/mmc_sim.c` and `sys/dev/rtsx/rtsx.c` for MMCCAM.
+- Reviews: <https://reviews.freebsd.org/D61959>,
+  <https://reviews.freebsd.org/D61960>
 - JEDEC eMMC standard (JESD84-B51): CMD21 tuning block pattern.
 - BPI-R3 schematic, linked from
   <https://docs.banana-pi.org/en/BPI-R3/BananaPi_BPI-R3>; SD/eMMC mux

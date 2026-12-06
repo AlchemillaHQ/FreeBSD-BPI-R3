@@ -21,10 +21,10 @@ itself counts as a passing test.
 
 The driver is `sys/arm64/mediatek/mt7986_wdt.c`, plus
 `device mt7986_wdt` in `sys/arm64/conf/std.mediatek` and one line in
-`sys/conf/files.arm64`. It sits on top of the first series in review
-(D61186 to D61191; the same series rebased on current FreeBSD main is
-branch `bpi-r3/golden`) and does not depend on any other feature branch. It has
-not been posted for review yet; the code is on branch
+`sys/conf/files.arm64`. It sits on FreeBSD main, which has the clock and
+UART series it builds on (see [clocks.md](clocks.md)), and does not
+depend on any other feature branch. It has not been posted for review
+yet; the code is on branch
 `bpi-r3/watchdog` of <https://github.com/AlchemillaHQ/freebsd-src>.
 
 ## Hardware

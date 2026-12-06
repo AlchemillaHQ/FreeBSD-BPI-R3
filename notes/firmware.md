@@ -12,7 +12,8 @@ from. Four new ports now build all of it from source:
 - sysutils/u-boot-bananapi-r3-emmc
 
 Firmware built by the ports cold boots the board from both the SD card
-and the eMMC and hands over to FreeBSD. All four ports are accepted.
+and the eMMC and hands over to FreeBSD. All four ports are in the
+ports tree since 18 November 2026, and pkg.freebsd.org has packages.
 One question is open: the licence of the prebuilt MediaTek libraries that MediaTek's TF-A tree links into BL2
 and BL31.
 
@@ -59,10 +60,10 @@ firmware can move forward while the drivers are reviewed.
 
 | Port | Builds | Review | State |
 |---|---|---|---|
-| sysutils/fiptool | fiptool from upstream TF-A lts-v2.14.11 | [D61533](https://reviews.freebsd.org/D61533) | Accepted |
-| sysutils/atf-mt7986 | BL2 (SD and eMMC, DDR4) and BL31 | [D61536](https://reviews.freebsd.org/D61536) | Accepted |
-| sysutils/u-boot-bananapi-r3 | U-Boot 2026.10 for SD boot, BL2, FIP | [D61539](https://reviews.freebsd.org/D61539) | Accepted |
-| sysutils/u-boot-bananapi-r3-emmc | The same for eMMC boot | [D61540](https://reviews.freebsd.org/D61540) | Accepted |
+| sysutils/fiptool | fiptool from upstream TF-A lts-v2.14.11 | [D61533](https://reviews.freebsd.org/D61533) | In the tree |
+| sysutils/atf-mt7986 | BL2 (SD and eMMC, DDR4) and BL31 | [D61536](https://reviews.freebsd.org/D61536) | In the tree |
+| sysutils/u-boot-bananapi-r3 | U-Boot 2026.10 for SD boot, BL2, FIP | [D61539](https://reviews.freebsd.org/D61539) | In the tree |
+| sysutils/u-boot-bananapi-r3-emmc | The same for eMMC boot | [D61540](https://reviews.freebsd.org/D61540) | In the tree |
 
 ### sysutils/fiptool
 
@@ -272,7 +273,7 @@ an OpenWrt install.
 
 ## Status and open work
 
-- All four ports are accepted. The licence question above is still
+- All four ports are in the tree. The licence question above is still
   open.
 - Drop the clock backport when sysutils/u-boot-master moves to 2027.01.
 - Only SD and eMMC boot are covered. SPI-NAND and NOR firmware is not
@@ -282,5 +283,5 @@ an OpenWrt install.
   to SD and back worked. This is not diagnosed (see
   [booting.md](booting.md)).
 - A FreeBSD release image for the board should take `bl2.img` and
-  `u-boot.fip` from these packages. That needs the ports committed and
-  the drivers in the tree first.
+  `u-boot.fip` from these packages. The ports are in; the drivers it
+  needs (at least MMC) are not yet.

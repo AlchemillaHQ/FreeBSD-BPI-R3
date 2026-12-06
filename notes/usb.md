@@ -21,8 +21,8 @@ essential. With that, high-speed devices and full-speed keyboards work.
 | SuperSpeed | | Untested (no USB 3 device at hand) |
 
 The code is on branch `bpi-r3/usb` of
-<https://github.com/AlchemillaHQ/freebsd-src>, three commits on top of
-`bpi-r3/golden`: the T-PHY driver, the xHCI hook, and the glue. No new
+<https://github.com/AlchemillaHQ/freebsd-src>, three commits on FreeBSD
+main: the T-PHY driver, the xHCI hook, and the glue. No new
 kernel options are needed: the files build with `options SOC_MEDIATEK`,
 `device phy` and `device xhci`, which arm64 `GENERIC` already has.
 

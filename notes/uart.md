@@ -17,20 +17,22 @@ and terminals have been too polite to mention it.
 
 ## Status
 
-In review as [D61191](https://reviews.freebsd.org/D61191), the last
-commit of the first series. It needs D61186 to D61190, the SoC skeleton
-and clock drivers (see [clocks.md](clocks.md)), and three changes to the
-shared ns8250 (16550) code that let a driver supply its own baud rate
-generator: [D61610](https://reviews.freebsd.org/D61610),
-[D61620](https://reviews.freebsd.org/D61620) and
-[D61611](https://reviews.freebsd.org/D61611). The whole series, rebased
-on current FreeBSD main, is also the branch `bpi-r3/golden` of
-<https://github.com/AlchemillaHQ/freebsd-src>.
+In FreeBSD main since 20 November 2026, as the last commit of the first
+series, after the SoC skeleton and the clock drivers (see
+[clocks.md](clocks.md)) and three changes to the shared ns8250 (16550)
+code that let a driver supply its own baud rate generator:
 
-D61191 was reworked twice in November 2026 after review: first its clock
-handling, then onto the ns8250 hooks, which the reviewer proposed so that
-the driver only has to provide the generator. This note describes the
-current driver.
+| Commit | Review | Subject |
+|---|---|---|
+| [e7723c78614a](https://cgit.freebsd.org/src/commit/?id=e7723c78614a) | [D61610](https://reviews.freebsd.org/D61610) | uart: Factor out the ns8250 baud rate generator code |
+| [b803000263ba](https://cgit.freebsd.org/src/commit/?id=b803000263ba) | [D61620](https://reviews.freebsd.org/D61620) | uart: Add a flags field to struct uart_bas |
+| [49bd38b00970](https://cgit.freebsd.org/src/commit/?id=49bd38b00970) | [D61611](https://reviews.freebsd.org/D61611) | uart: Let ns8250 drivers provide their own baud rate generator |
+| [b0cb5ad12355](https://cgit.freebsd.org/src/commit/?id=b0cb5ad12355) | [D61191](https://reviews.freebsd.org/D61191) | uart: Add MediaTek UART driver |
+
+The driver was reworked twice during review: first its clock handling,
+then onto the ns8250 hooks, which the reviewer proposed so that the
+driver only has to provide the generator. This note describes the
+driver as it landed.
 
 The console works with the first series alone. UART1 and UART2 attach
 and transmit as well, but rely on firmware for their pin multiplexing
@@ -307,7 +309,6 @@ Line rates at 921600 baud, transmitting 4 MB:
   pinctrl driver is in the tree.
 - Why the stop extension combined with data extensions is inconsistent
   with five data bits. The driver avoids that case.
-- Review of D61191, the clock series and the three ns8250 changes.
 
 ## References
 
@@ -321,3 +322,4 @@ Line rates at 921600 baud, transmitting 4 MB:
   https://reviews.freebsd.org/D57732
 - The ns8250 baud rate generator hooks: https://reviews.freebsd.org/D61610,
   https://reviews.freebsd.org/D61620, https://reviews.freebsd.org/D61611
+- The driver's review: https://reviews.freebsd.org/D61191

@@ -58,7 +58,7 @@ eMMC.
   board go silent; we have not diagnosed that. Under FreeBSD running from
   a RAM disk it works from SD to eMMC: detach the MMC bus
   (`devctl detach mmc0`), flip D, attach it again, and the eMMC comes up
-  at HS400. The eMMC installer is built on this (see
+  as on a normal boot. The eMMC installer is built on this (see
   [eMMC layout](#emmc-layout)).
 
 ## SD card layout
@@ -173,8 +173,8 @@ installer from our image builds ([INSTALL.md](../INSTALL.md)):
 The eMMC image uses the SD card layout above with the eMMC firmware in
 `fip` and the eMMC overlay in `loader.conf`; growfs grows it to the
 whole eMMC on the first boot. On our board the installer took a blank
-eMMC (no BL2, FIP or ESP) to a FreeBSD that boots from it, at HS400,
-with nothing but the installer card.
+eMMC (no BL2, FIP or ESP) to a FreeBSD that boots from it, with nothing
+but the installer card.
 
 ## From U-Boot to the kernel
 
@@ -313,8 +313,8 @@ The first such image cold booted the board, grew its root to the full
 [bhyve.md](bhyve.md)). Each build also has an eMMC image and an eMMC
 installer (see [eMMC layout](#emmc-layout)).
 
-An official FreeBSD image needs the firmware ports committed and the
-drivers in the tree, so that it can use a GENERIC kernel. A board
+An official FreeBSD image needs the drivers in the tree, so that it can
+use a GENERIC kernel; the firmware ports already are. A board
 configuration for FreeBSD's arm64 release tooling with the layout above
 exists, but it has not been used for a full source release build.
 

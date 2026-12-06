@@ -12,30 +12,31 @@ found a reason to argue with it, but the option is there.
 
 ## Status
 
-The clock and reset drivers are in review on Phabricator, together with
-the SoC skeleton. The UART driver, which completes this first series, is
-described in [uart.md](uart.md). The same series, rebased on current
-FreeBSD main, is the branch `bpi-r3/golden` of
-<https://github.com/AlchemillaHQ/freebsd-src>; all other feature
-branches sit on top of it.
+In FreeBSD main since 20 November 2026, together with the UART driver
+(see [uart.md](uart.md)):
 
-| Review | Subject |
-|---|---|
-| [D61186](https://reviews.freebsd.org/D61186) | arm64: Add MediaTek SoC support skeleton |
-| [D61187](https://reviews.freebsd.org/D61187) | clk/mediatek: Add common MediaTek clock and reset support |
-| [D61188](https://reviews.freebsd.org/D61188) | clk/mediatek: Add MT7986 APMIXEDSYS PLL controller |
-| [D61189](https://reviews.freebsd.org/D61189) | clk/mediatek: Add MT7986 TOPCKGEN clock controller |
-| [D61190](https://reviews.freebsd.org/D61190) | clk/mediatek: Add MT7986 INFRACFG clock and reset controller |
+| Commit | Review | Subject |
+|---|---|---|
+| [846ec9bcc9c7](https://cgit.freebsd.org/src/commit/?id=846ec9bcc9c7) | [D61186](https://reviews.freebsd.org/D61186) | arm64: Add MediaTek SoC support skeleton |
+| [316e388aae6e](https://cgit.freebsd.org/src/commit/?id=316e388aae6e) | [D61187](https://reviews.freebsd.org/D61187) | clk/mediatek: Add common MediaTek clock and reset support |
+| [cd20e8dcebd5](https://cgit.freebsd.org/src/commit/?id=cd20e8dcebd5) | [D61188](https://reviews.freebsd.org/D61188) | clk/mediatek: Add MT7986 APMIXEDSYS PLL controller |
+| [910b546fa418](https://cgit.freebsd.org/src/commit/?id=910b546fa418) | [D61189](https://reviews.freebsd.org/D61189) | clk/mediatek: Add MT7986 TOPCKGEN clock controller |
+| [bff1e7c779c6](https://cgit.freebsd.org/src/commit/?id=bff1e7c779c6) | [D61190](https://reviews.freebsd.org/D61190) | clk/mediatek: Add MT7986 INFRACFG clock and reset controller |
 
-The series was reworked in mid-November 2026 after the first review
-feedback, which arrived on the UART and asked, among other things, for
-set/clear registers to be the exception rather than the rule. This note
-describes the reworked code. Every commit builds on its own. With the
-first series alone (these five plus the UART), arm64 `GENERIC` boots on
-the BPI-R3 with the stock DTB to `mountroot>`, with a working console.
+Review reshaped the series more than once. The first round, which
+arrived on the UART, asked among other things for set/clear registers
+to be the exception rather than the rule. The last round, on the common
+code and the PLLs, took away the PLL gate, replaced the enable
+references that kept critical clocks running with flags along their
+whole path, and let ARMPLL change rate for a future cpufreq driver.
+This note describes the code as it landed. With these commits and the
+UART alone, arm64 `GENERIC` boots on the BPI-R3 with the stock DTB to
+`mountroot>`, with a working console.
 
-The ETHSYS and SGMIISYS clock controllers, and a gate type they need,
-live on the `bpi-r3/ethernet` branch (see [ethernet.md](ethernet.md)).
+The ETHSYS and SGMIISYS clock controllers live on the `bpi-r3/ethernet`
+branch (see [ethernet.md](ethernet.md)). Their gate bits are inverted
+(set means running), which the common gate handles with
+`MTK_GATE_INVERTED`.
 
 ## Hardware
 
@@ -88,9 +89,12 @@ summary on the same board.
 | MPLL | 0x260 | 416 MHz |
 | APLL2 | 0x278 | about 196.6 MHz |
 
-The enable sequence follows TF-A: set power on, wait 1 us, clear
+TF-A powers them up in this order: set power on, wait 1 us, clear
 isolation, wait 1 us, set enable, wait 20 us, then set the reset bar on
-the PLLs that have one. Disabling runs the same steps in reverse.
+the PLLs that have one. FreeBSD does not repeat it. There is no lock
+bit, so a PLL that firmware never programmed cannot be told from one
+that was stopped, and review settled on a PLL node without a gate:
+firmware starts the PLLs, and a PLL that is off reports 0 Hz.
 
 Three facts about these PLLs are in no source we found. They were
 measured on APLL2, which nothing uses, with the frequency meter
@@ -180,7 +184,7 @@ Files in `sys/dev/clk/mediatek/`:
 | `mtk_clk.h`, `mtk_clk.c` | base driver class, table macros, resets |
 | `mtk_clk_pll.c` | PLL node, with the MT7986 register layout |
 | `mtk_clk_mux.c` | mux written directly or through set/clear registers, optional gate and update bits |
-| `mtk_clk_gate.c` | gate with set, clear and status registers |
+| `mtk_clk_gate.c` | gate written directly or through set/clear registers, optionally inverted |
 | `mt7986_apmixedsys.c`, `mt7986_topckgen.c`, `mt7986_infracfg.c` | tables and probe |
 
 The layout follows `sys/dev/clk/rockchip`. The base class owns the
@@ -194,20 +198,23 @@ register resource, a mutex and the clock domain, and implements the
 - The mux and gate are our own node types. TOPCKGEN's muxes need the
   update latch, and INFRACFG's muxes and gates can only be changed
   through set/clear registers; the generic `clk_mux` and `clk_gate` can
-  express neither.
+  express neither. Both node types take a flag (`MTK_MUX_SETCLR`,
+  `MTK_GATE_SETCLR`) for the set/clear case and otherwise write the
+  register directly.
 - A PLL table entry has only its CON0 offset, its PWR offset and its
   reset bar mask; the rest of the layout is in `mtk_clk_pll.c`.
 
 ### Design decisions
 
 - **Critical clocks.** `CLK_NODE_CANNOT_STOP` keeps only the node itself
-  from being gated, not its parents. So the base driver also takes one
-  enable reference on each such clock at attach and never releases it.
-  If it cannot take one it panics, since another consumer could then
-  stop a clock the system runs on. The critical clocks are
-  ARMPLL, `dramc_sel`, `dramc_md32_sel`, `sysaxi_sel`, `sysapb_sel`,
-  `sgm_reg_sel`, `csw_f26m_sel`, and the two SEJ gates (`infra_sej`,
-  `infra_sej_13m`), which OP-TEE uses; MediaTek's SDK marks them
+  from being gated, not its parents. An earlier version had the base
+  driver take an enable reference on each critical clock at attach, so
+  the reference would reach the parents. Review preferred the flag on
+  every node of the path that could stop, which needs no code: the
+  muxes `dramc_sel`, `dramc_md32_sel`, `sysaxi_sel`, `sysapb_sel`,
+  `sgm_reg_sel` and `csw_f26m_sel`, the PLLs they run from (MPLL,
+  NET1PLL, NET2PLL), and the two SEJ gates (`infra_sej`,
+  `infra_sej_13m`), which OP-TEE uses; MediaTek's SDK marks those
   critical for that reason.
 - **Attach order.** The reference only reaches the parents if they are
   registered. The fixed clocks (`clk_fixed`, which provides the crystal)
@@ -229,10 +236,11 @@ register resource, a mutex and the clock domain, and implements the
   fractional bits that lands within about 1 Hz, so rounding up or down
   only means taking the neighbouring PCW. A running PLL is stopped,
   programmed and started again, because that is the only way the
-  hardware takes a new PCW. ARMPLL cannot stop, so it accepts only the
-  rate it already has; changing it needs the CPU moved to another clock
-  first. The clock framework already refuses to change a clock that
-  several consumers have enabled. There is no datasheet for the VCO
+  hardware takes a new PCW. A PLL that cannot stop accepts only the rate
+  it already has. ARMPLL is not one of them: it clocks the CPUs through
+  a mux in MCUSYS, and a cpufreq driver is expected to move them to
+  another clock while it changes the rate. The clock framework already
+  refuses to change a clock that several consumers have enabled. There is no datasheet for the VCO
   limits: they are firmware's range, and the measured range is wider.
 - **Reparent while disabled.** The framework does not move enable
   references when a mux changes parent. Consumers should reparent a clock
@@ -300,9 +308,10 @@ with the image our CI builds.
 - **Write paths.** Gating `infra_pwm2` (CG0 bit 4) also gated its parent
   mux `pwm_sel` (CLK_CFG_1 bit 15); NET1PLL, held by a critical clock,
   stayed on. `a1sys_sel` switched parents through the update latch
-  (CLK_CFG_5 bit 24) and its gate bit 31 toggled. APLL2 and WEDMCUPLL
-  powered down and up: enable, power, isolation and WEDMCUPLL's reset bar
-  were cleared and restored, and the rates were unchanged.
+  (CLK_CFG_5 bit 24) and its gate bit 31 toggled. With an earlier
+  version that still had PLL gates, APLL2 and WEDMCUPLL powered down and
+  up: enable, power, isolation and WEDMCUPLL's reset bar were cleared
+  and restored, and the rates were unchanged.
 - **PLL rates.** APLL2 was set to other rates through the test hook and
   measured with the frequency meter: 200 MHz (same post divider),
   180.6336 MHz (divide by 16) and 1600 MHz (divide by 1) all came out as
@@ -311,15 +320,17 @@ with the image our CI builds.
   MHz to 3 GHz fail with `ERANGE` unless the rounding points back into
   the range, and dry runs leave the registers alone. The same on
   WEDMCUPLL, which has a reset bar, on a boot without the Ethernet
-  driver so that nothing else held it. ARMPLL refuses any rate but its
-  own, and a PLL with several consumers is refused by the framework.
+  driver so that nothing else held it. A PLL marked as unable to stop
+  refuses any rate but its own, and a PLL with several consumers is
+  refused by the framework.
 - **PLL arithmetic on the host.** The rate-setting functions, compiled
   unmodified against a model of the measured register behaviour, pass
   three million random requests: rounding direction, range limits, dry
   runs, error paths, and the rule that the PCW is never written while
   the PLL runs.
-- **Critical clocks** each hold one enable reference, which reaches
-  their PLLs. "Unresolved linked clock" is never printed.
+- **As landed**, on the board: all eight PLLs at firmware's rates, no
+  clock at 0 Hz, the critical clocks running with no enable reference
+  held, and "Unresolved linked clock" never printed.
 - **Resets.** UART1 (id 38) and UART2 (id 39): with the port programmed,
   assert and deassert returned its registers to their reset values, and
   the port worked again after reattaching. I2C (id 33): two written
@@ -375,8 +386,8 @@ with the image our CI builds.
 
 ## Open items
 
-- Changing ARMPLL's rate needs the CPU moved to another clock first;
-  that belongs with cpufreq.
+- A cpufreq driver: it has to park the CPUs on another clock in MCUSYS
+  while ARMPLL changes rate.
 - The VCO limits are firmware's range, not a documented one.
 - SPI1's output rate is computed (40 MHz with firmware settings), not
   measured. That needs an SPI driver.
