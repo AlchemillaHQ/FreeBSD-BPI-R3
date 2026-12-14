@@ -62,23 +62,23 @@ boot switches and log in.
 
 The first series is in FreeBSD main since 20 November 2026: SoC support,
 clocks, resets, the UART, and three small changes to FreeBSD's shared
-16550 UART code that the UART driver needs. The firmware ports are in
-the ports tree. The SD and eMMC driver is accepted and lands next; the
-Ethernet series is being prepared for review, and the other drivers
-follow one at a time.
+16550 UART code that the UART driver needs. The SD and eMMC driver
+followed on 14 December 2026, and the firmware ports are in the ports
+tree. The Ethernet series is being prepared for review, and the other
+drivers follow one at a time.
 
-| Part                                            | State                                                                                                                                                                                | Code                                                                                                                                     |
-| ----------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------- |
-| SoC support, clocks and resets                  | In FreeBSD main                                                                                                                                                                      | [D61186](https://reviews.freebsd.org/D61186) to [D61190](https://reviews.freebsd.org/D61190)                                             |
-| Baud rate generator hooks in the 16550 code     | In FreeBSD main (needed by the UART)                                                                                                                                                 | [D61610](https://reviews.freebsd.org/D61610), [D61620](https://reviews.freebsd.org/D61620), [D61611](https://reviews.freebsd.org/D61611) |
-| UART                                            | In FreeBSD main                                                                                                                                                                      | [D61191](https://reviews.freebsd.org/D61191)                                                                                             |
-| SD card and eMMC                                | Accepted, about to land: default and high speed up to 52 MHz, mmc(4) and MMCCAM. HS200/HS400 (about 170 MB/s on the eMMC) worked in an earlier version and comes back as a follow-up | [D61959](https://reviews.freebsd.org/D61959), [D61960](https://reviews.freebsd.org/D61960), `bpi-r3/mmc`                                 |
-| Ethernet and the MT7531 switch                  | Being prepared for review (about 940 Mbit/s TCP both ways, checksum offload, TSO, VLAN offload)                                                                                      | `bpi-r3/ethernet`                                                                                                                        |
-| USB (xHCI and USB PHY)                          | Ready for review: USB 2.0 devices, and full-speed keyboards since a small xHCI hook; USB 3.0 devices and devices behind a hub not tested yet                                         | `bpi-r3/usb`                                                                                                                             |
-| Pin control, GPIO, external interrupts          | Ready for review                                                                                                                                                                     | `bpi-r3/pinctrl`                                                                                                                         |
-| Watchdog and reset                              | Ready for review                                                                                                                                                                     | `bpi-r3/watchdog`                                                                                                                        |
-| SFP cages                                       | Parked: cage I2C and GPIOs work, but our test board lost a cage and the test module will not power up properly                                                                       |                                                                                                                                          |
-| PCIe (M.2 NVMe), Wi-Fi, SPI flash, hardware NAT | Not started                                                                                                                                                                          |                                                                                                                                          |
+| Part                                            | State                                                                                                                                                                        | Code                                                                                                                                     |
+| ----------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------- |
+| SoC support, clocks and resets                  | In FreeBSD main                                                                                                                                                              | [D61186](https://reviews.freebsd.org/D61186) to [D61190](https://reviews.freebsd.org/D61190)                                             |
+| Baud rate generator hooks in the 16550 code     | In FreeBSD main (needed by the UART)                                                                                                                                         | [D61610](https://reviews.freebsd.org/D61610), [D61620](https://reviews.freebsd.org/D61620), [D61611](https://reviews.freebsd.org/D61611) |
+| UART                                            | In FreeBSD main                                                                                                                                                              | [D61191](https://reviews.freebsd.org/D61191)                                                                                             |
+| SD card and eMMC                                | In FreeBSD main: default and high speed up to 52 MHz, mmc(4) and MMCCAM. HS200/HS400 (about 170 MB/s on the eMMC) worked in an earlier version and comes back as a follow-up | [D61959](https://reviews.freebsd.org/D61959), [D61960](https://reviews.freebsd.org/D61960)                                               |
+| Ethernet and the MT7531 switch                  | Being prepared for review (about 940 Mbit/s TCP both ways, checksum offload, TSO, VLAN offload)                                                                              | `bpi-r3/ethernet`                                                                                                                        |
+| USB (xHCI and USB PHY)                          | Ready for review: USB 2.0 devices, and full-speed keyboards since a small xHCI hook; USB 3.0 devices and devices behind a hub not tested yet                                 | `bpi-r3/usb`                                                                                                                             |
+| Pin control, GPIO, external interrupts          | Ready for review                                                                                                                                                             | `bpi-r3/pinctrl`                                                                                                                         |
+| Watchdog and reset                              | Ready for review                                                                                                                                                             | `bpi-r3/watchdog`                                                                                                                        |
+| SFP cages                                       | Parked: cage I2C and GPIOs work, but our test board lost a cage and the test module will not power up properly                                                               |                                                                                                                                          |
+| PCIe (M.2 NVMe), Wi-Fi, SPI flash, hardware NAT | Not started                                                                                                                                                                  |                                                                                                                                          |
 
 The board also runs bhyve: arm64 guests such as Alpine Linux boot on it
 and reach the LAN through a bridge at gigabit line rate, so a dev board
@@ -89,20 +89,18 @@ that runs virtual machines is now a thing you can have.
 The code that is not in FreeBSD yet lives on `bpi-r3/<feature>` branches
 of [AlchemillaHQ/freebsd-src](https://github.com/AlchemillaHQ/freebsd-src):
 
-- `bpi-r3/mmc`, `bpi-r3/ethernet`, `bpi-r3/usb`, `bpi-r3/pinctrl` and
+- `bpi-r3/ethernet`, `bpi-r3/usb`, `bpi-r3/pinctrl` and
   `bpi-r3/watchdog` each add one feature on top of FreeBSD `main`. Every
-  commit builds on its own with no compiler warnings. `bpi-r3/mmc` and
-  `bpi-r3/ethernet` are exactly what is (or will be) in review.
+  commit builds on its own with no compiler warnings. `bpi-r3/ethernet`
+  is the series being prepared for review.
 - `bpi-r3/integration` stacks all of them on the same `main`. It is the
   kernel the board runs and the one our CI builds; it is regenerated
   whenever a feature branch changes, so do not base work on it.
 - When a feature lands in FreeBSD, its branch goes away, and the others
   move onto the newer `main`.
 
-Each feature branch builds and works on its own, but a useful board
-needs `bpi-r3/mmc` too until it lands: without it there is no SD card to
-put the root file system on. If you just want a kernel that boots and
-does everything, use `bpi-r3/integration`.
+Each feature branch builds and works on its own. If you just want a
+kernel that boots and does everything, use `bpi-r3/integration`.
 
 ## Firmware
 

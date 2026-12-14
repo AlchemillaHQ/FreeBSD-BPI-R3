@@ -15,16 +15,16 @@ follow-up. Its findings are kept below, under
 
 ## Status
 
-- Accepted on Phabricator, not landed yet:
-  [D61959](https://reviews.freebsd.org/D61959) builds the BPI-R3's
-  eMMC and SD overlays with the DTB module, and
-  [D61960](https://reviews.freebsd.org/D61960) adds the driver,
-  `mtk_msdc`. Review asked for MMCCAM support (added), for a
-  per-version description instead of MT7986 constants in the common
-  code, and for a few FreeBSD idioms.
-- Both commits are the branch `bpi-r3/mmc` of
-  [AlchemillaHQ/freebsd-src](https://github.com/AlchemillaHQ/freebsd-src),
-  on FreeBSD main.
+In FreeBSD main since 14 December 2026:
+
+| Commit | Review | Subject |
+|---|---|---|
+| [dcb39c2e7014](https://cgit.freebsd.org/src/commit/?id=dcb39c2e7014) | [D61959](https://reviews.freebsd.org/D61959) | dtb/mediatek: Build the BPI-R3 eMMC and SD overlays |
+| [29168dee2841](https://cgit.freebsd.org/src/commit/?id=29168dee2841) | [D61960](https://reviews.freebsd.org/D61960) | mmc: Add MediaTek MSDC SD/MMC controller driver |
+
+- Review asked for MMCCAM support (added), for a per-version
+  description instead of MT7986 constants in the common code, and for a
+  few FreeBSD idioms.
 - Tested on SD and eMMC with FreeBSD main plus these two commits only,
   with no pinctrl driver (firmware's pin setup).
 - Not supported yet: DDR52, HS200 and HS400, SD UHS-I and 1.8 V
